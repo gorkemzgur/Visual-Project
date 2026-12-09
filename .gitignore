@@ -1,0 +1,20 @@
+# Önbellek ve arayüz geçici dosyaları
+__pycache__/
+*.pyc
+.gradio/
+
+# Veri setleri (lisans gereği dağıtılmaz; boyutları büyüktür)
+data/
+archive/
+crops/
+dis_test/
+*.zip
+
+# Eski / deneme modelleri
+deneme.pth
+s3_3sinif.onnx
+s3_140k.pth
+
+# Ölçüm çıktıları
+dis_test_sonuc.json
+s3_140k.onnx

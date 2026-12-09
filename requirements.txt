@@ -1,0 +1,10 @@
+# --- Çalışma zamanı (dizüstü bilgisayar ve tek kartlı bilgisayar) ---
+numpy
+opencv-python<5          # başsız cihazda: opencv-python-headless<5 ; 5.x sürümü Haar cascade dosyalarını içermiyor
+onnxruntime
+gradio>=4
+
+# --- Yalnızca model dışa aktarma için (dizüstü bilgisayarda; tek kartlı bilgisayarda gerekmez) ---
+# torch
+# torchvision
+# onnx

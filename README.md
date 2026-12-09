@@ -1,4 +1,4 @@
-# Yüz Sunum Saldırısı Tespiti - Prototip
+# Dijital ve Fiziksel Yüz Saldırısı Tespiti - Prototip
 
 Gerçek yüz / dijital saldırı ayrımı yapan S3 modeli (MobileNetV3-Large + FFT frekans dalı, ~4,27 M parametre).
 Arayüz Gradio ile yerel çalışır (`share=False`); görüntü, canlı web kamerası ve video sekmeleri vardır.

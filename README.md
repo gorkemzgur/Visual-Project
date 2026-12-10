@@ -1,99 +1,54 @@
-# Dijital ve Fiziksel Yüz Saldırısı Tespiti - Prototip
+# Yüz Saldırısı Tespiti - Prototip (Görüntü İşleme)
 
-Gerçek yüz / dijital saldırı ayrımı yapan S3 modeli (MobileNetV3-Large + FFT frekans dalı, ~4,27 M parametre).
-Arayüz Gradio ile yerel çalışır (`share=False`); görüntü, canlı web kamerası ve video sekmeleri vardır.
+Sınıflar: **0 = gerçek yüz, 1 = fiziksel saldırı (baskı/ekran), 2 = dijital saldırı (StyleGAN vb.)**.
+Model: MobileNetV3-Large + FFT frekans dalı (S3, ~4,27 M parametre). Çıkarım: ONNX Runtime, CPU. Arayüz: yerel Gradio.
+Karar skoru = p(fiziksel) + p(dijital); eşik üstü "saldırı şüphesi".
 
-## Dosyalar
-- `model.py`: Model tanımı (yalnızca PyTorch).
-- `train.py`: Eğitim, EER eşiği ve test metrikleri (`--out` ile verilen .pth, `egitim_sonuc.json`).
-- `eval_external.py`: Harici görüntü kümesinde sabit eşikle ölçüm.
-- `make_subset.py`: CelebA-Spoof/140k'dan kırpık altküme üretir (3 sınıflı deney).
-- `export_onnx.py`: `.pth` -> `s3.onnx`; eşik ve kırpma payı modelin içine yazılır.
-- `prototip.py`: Gradio arayüzü. torch gerektirmez, yalnızca `.onnx` ile çalışır.
-- `olcum.py`: Parametre ve gecikme ölçümü.
-- `requirements.txt`: Gereksinimler.
+## Hangi dosya ne işe yarar
+| Dosya | Görevi | Gerekli mi? |
+|---|---|---|
+| `prototip.py` | Arayüz + yüz algılama + ONNX çıkarımı (`torch` gerekmez) | Çalıştırmak için evet |
+| `s3.onnx` | Eğitilmiş model (eşik ve kırpma payı içinde yazılı) | Çalıştırmak için evet |
+| `requirements.txt` | Paket listesi | Evet |
+| `model.py` | Model tanımı | Eğitim / dışa aktarma için |
+| `train.py` | Eğitim (ağırlık: `s3.pth`, sonuç: `egitim_sonuc.json`) | Eğitim için |
+| `export_onnx.py` | `s3.pth` -> `s3.onnx`, PyTorch ile karşılaştırır | Eğitim için |
+| `make_subset.py` | Veri setlerinden 224x224 yüz kırpığı üretir | Eğitim için |
+| `kaggle_celeba_altkume.ipynb` | CelebA-Spoof'tan Kaggle üzerinde altküme çıkarır | Eğitim için |
+| `topla.py` | Webcam'den kendi örneklerinizi toplar | İsteğe bağlı |
+| `olcum.py` | Parametre / MAC / gecikme ölçümü (`yuz.jpg` ve `ptflops` ister) | Rapor ölçümleri için |
 
-## Kurulum
-    pip install -r requirements.txt
-Dışa aktarma ve eğitim için ayrıca `torch torchvision onnx` gerekir.
+Otomatik oluşanlar, gönderilmesin: `__pycache__/`, `.gradio/`. `lightweight_attack_model.onnx(.data)` eski ilk prototipten kalmadır, kullanılmıyor.
 
-## Çalıştırma Adımları
+## Sadece çalıştırmak (eğitmeden)
+```
+pip install -r requirements.txt
+python prototip.py            # http://127.0.0.1:7860
+python prototip.py --test yuz.jpg    # arayüzsüz hızlı deneme
+```
+`s3.onnx` yoksa rastgele ağırlıklı DEMO modeli üretilir ve arayüz "model eğitilmemiş" uyarısı verir (karar vermez).
 
-### A) Hazır modelle arayüzü açmak (eğitim gerekmez)
-Depoda eğitilmiş `s3.pth` ve `s3.onnx` bulunur; arayüz için yalnızca `s3.onnx` yeterlidir.
+## Baştan eğitmek (sırayla)
+1. **Kurulum.** GPU varsa CUDA'lı torch: `pip install torch torchvision --index-url https://download.pytorch.org/whl/cu126` (CPU sürümü kuruluysa `torch.cuda.is_available()` False döner). Ayrıca `pip install onnx`.
+2. **Veri 1 (gerçek + StyleGAN):** Kaggle `xhlulu/140k-real-and-fake-faces` indirilip `data/real_vs_fake/real-vs-fake/{train,valid,test}/{real,fake}` olacak şekilde açılır.
+   `python make_subset.py --src ffhq --root data/real_vs_fake/real-vs-fake --out crops`
+3. **Veri 2 (fiziksel saldırı):** Kaggle'da `mabdullahsajid/celeba-spoofing` veri seti bir Notebook'a **Add Input** ile eklenir, `kaggle_celeba_altkume.ipynb` içe aktarılıp **Run All** denir, çıkan `crops.zip` indirilip aynı `crops/` klasörüne açılır. Veri setini komple indirmeye gerek yoktur.
+4. **(İsteğe bağlı) Kendi kameranızdan örnek:** `python topla.py --cls real` ve `python topla.py --cls physical` (İKİSİ AYNI KAMERAYLA, en az 150-200'er görüntü), sonra
+   `python make_subset.py --src own --root own --out crops`
+5. **Eğitim:** `python train.py --crops crops --epochs 12` (Windows'ta DataLoader hatası olursa `--workers 0`).
+6. **Dışa aktarma:** `python export_onnx.py --weights s3.pth --margin 0.2 --threshold <çıktıdaki esik>`
+7. `python prototip.py`
 
-1. Depoyu indirin ve klasöre girin:
+## Bilinen sınırlılıklar (raporda belirtilmeli)
+- **Veri setleri dışındaki görsellerde genelleme zayıf.** Model az sayıda kaynakla (FFHQ, CelebA-Spoof, StyleGAN) eğitildi; farklı kamera, ekran ve ışıkta hatalar var. Kendi çekimlerle yapılan uyarlama genellemeyi değil, o ortama uyumu ölçer.
+- **Animasyon / 3D / çizgi film yüzler kapsam dışı**; model bunları hiç görmedi.
+- `saldiri_turu_dogrulugu_%` yorumlanamaz: fiziksel örnekler yalnızca CelebA-Spoof'tan, dijital örnekler yalnızca StyleGAN'dan geldiği için tür, kaynakla örtüşüyor.
+- CelebA-Spoof'un `spoof` klasörü baskı/ekran dışında maske gibi türleri de içerebilir (tür etiketi kullanılmadı).
+- Haar ile yüz bulunamayan örnekler (CelebA-Spoof'ta ~%15-25) eğitimde yok; prototip de yüz bulamazsa karar vermez.
+- Eşik, doğrulama kümesinden (EER noktası) alınır. Test sonuçlarına bakarak eşiği değiştirmeyin.
+- Dosya adlarında/klasör yollarında Türkçe karakter sorun değildir (görüntüler `imdecode` ile okunur). OpenCV **4.x** gerekir (`opencv-python<5`); 5.x Haar dosyalarını içermez.
 
-       git clone https://github.com/gorkemzgur/Visual-Project.git
-       cd Visual-Project
-
-2. Gereksinimleri kurun (Python 3.10+ önerilir):
-
-       pip install -r requirements.txt
-
-3. Arayüzü başlatın:
-
-       python prototip.py
-
-4. Tarayıcıda `http://127.0.0.1:7860` adresini açın. Üstteki notta "eğitilmiş ağırlık", eşik ve kırpma payı görünmelidir.
-   "DEMO MODU" görünürse `s3.onnx` eğitilmemiş (rastgele) ağırlıklıdır; B adımlarıyla yeniden üretin.
-5. Durdurmak için terminalde `Ctrl + C`.
-
-Tek görüntüyle arayüzsüz deneme: `python prototip.py --test yuz.jpg`
-
-### B) Modeli sıfırdan eğitmek
-1. Veri setini indirin: Kaggle'da "140k Real and Fake Faces" (`xhlulu/140k-real-and-fake-faces`).
-   Zip'i açın; şu yapı oluşmalıdır (veri depoya dahil değildir):
-
-       real_vs_fake/real-vs-fake/{train,valid,test}/{real,fake}/
-
-2. Eğitim ve dışa aktarma için CUDA'lı PyTorch ve ek paketleri kurun
-   (CUDA sürümünüze göre `cu126` değişebilir; GPU yoksa CPU sürümü de çalışır ama yavaştır):
-
-       pip install torch torchvision --index-url https://download.pytorch.org/whl/cu126
-       pip install onnx "opencv-python<5"
-       python -c "import torch; print(torch.cuda.is_available())"
-
-3. Hızlı deneme (birkaç dakika; "Cihaz: cuda" yazmalı):
-
-       python train.py --data "<veri_yolu>\real_vs_fake\real-vs-fake" --subset 2000 --epochs 1 --out deneme.pth
-
-4. Tam eğitim (RTX 4060 ile yaklaşık 15 dakika). Bittiğinde test sonuçlarını ve doğrulama kümesinden hesaplanan eşiği yazdırır:
-
-       python train.py --data "<veri_yolu>\real_vs_fake\real-vs-fake" --weak-aug --out s3.pth
-
-5. ONNX'e aktarın; yazdırılan eşiği `--threshold` olarak verin:
-
-       python export_onnx.py --weights s3.pth --margin 0.2 --threshold <eşik>
-
-   Çıktıda `ağırlık=trained` ve `torch-ORT en büyük fark` (< 1e-3) görünmelidir.
-6. Arayüzü (yeniden) başlatın: `python prototip.py`
-
-Windows'ta veri yükleme hatası alırsanız `train.py` komutuna `--workers 0` ekleyin.
-
-### C) Harici veride ölçüm (isteğe bağlı)
-Eğitimde kullanılmamış görüntü klasörleriyle, eşiği değiştirmeden:
-
-    python eval_external.py --real <gerçek_klasörü> --fake <sahte_klasörü>
-
-Görüntüler zaten yüz kırpığıysa `--no-detect` ekleyin. Sonuçlar `dis_test_sonuc.json` dosyasına yazılır.
-
-## Kullanım
-Veri: 140k Real and Fake Faces (`real_vs_fake\real-vs-fake\train|valid|test\real|fake`). Yolu `--data` ile verin.
-
-    python train.py --data <veri_yolu> --subset 2000 --epochs 1 --out deneme.pth   # hızlı deneme (ana modelin üzerine yazmaz)
-    python train.py --data <veri_yolu> --weak-aug --out s3.pth           # tam eğitim (ana model)
-    python export_onnx.py --weights s3.pth --margin 0.2 --threshold 0.5503
-    python prototip.py
-
-Eşik her modelin kendi doğrulama çıktısından alınır (`train.py` yazdırır).
-Ana model sonuçları (140k test): APCER %0,26, BPCER %0,20, ACER %0,23, AUC %99,998.
-Harici ölçüm: `python eval_external.py --real <klasör> --fake <klasör>`
-
-`export_onnx.py` argümansız çalışırsa rastgele ağırlıklı DEMO modeli üretir; arayüz
-"Karar verilemez: model eğitilmemiş" uyarısı gösterir. Dışa aktarmadan sonra arayüzü yeniden başlatın.
-
-## Notlar
-- Haar cascade için `opencv-python<5` gerekir (5.x sürümü cascade dosyalarını içermez).
-- Eğitim yalnızca gerçek / StyleGAN verisiyle yapıldı; fiziksel saldırı ve yüz değiştirme için sonuç yoktur.
-- Dahili test sonuçları harici verideki başarıyı göstermez (alan kayması).
+## Veri, lisans ve etik
+- CelebA-Spoof yalnızca **ticari olmayan araştırma** içindir; veri setini veya `crops/` klasörünü başkalarına dağıtmayın, herkes kendisi indirsin. Raporda orijinal makaleye atıf yapın (Zhang ve ark., ECCV 2020).
+- `own/` klasörü gerçek kişi yüzleri içerir: **paylaşmayın**, GitHub'a koymayın. Yalnızca kendiniz veya rızası olan ekip arkadaşları çekilmeli.
+- Arayüz yalnızca yerel çalışır (`share` kapalı), görüntüler diske kaydedilmez.

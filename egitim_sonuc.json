@@ -1,14 +1,14 @@
 {
-  "esik": 0.5503,
+  "esik": 0.6138,
   "dogrulama_EER_%": 0.2,
-  "test_APCER_%": 0.26,
-  "test_BPCER_%": 0.2,
-  "test_ACER_%": 0.23,
+  "test_APCER_%": 0.34,
+  "test_BPCER_%": 0.1,
+  "test_ACER_%": 0.22,
   "test_AUC_%": 99.998,
   "kirpma_orani": 0.75,
   "alt_kume": 0,
   "kaynak_bazinda_hata_%": {
-    "real": 0.2,
-    "fake": 0.26
+    "real": 0.1,
+    "fake": 0.34
   }
 }

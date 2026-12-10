@@ -26,8 +26,8 @@ from prototip import SIZE, make_spectrum, preprocess
 HERE = os.path.dirname(os.path.abspath(__file__))
 EXT = (".jpg", ".jpeg", ".png")
 LABEL = {"real": 0, "fake": 2}  # A kullanımı; 1 = fiziksel yok
-CROP_LABEL = {"real_ffhq": 0, "real_celeba": 0, "physical": 1, "digital": 2}
-SRC_NAMES = ["real", "fake", "real_ffhq", "real_celeba", "physical", "digital"]
+CROP_LABEL = {"real_ffhq": 0, "real_celeba": 0, "real_own": 0, "physical": 1, "physical_own": 1, "digital": 2}
+SRC_NAMES = ["real", "fake", "real_ffhq", "real_celeba", "physical", "digital", "real_own", "physical_own"]
 
 
 def list_split(root, split, per_class):
@@ -160,6 +160,7 @@ def main():
     ap.add_argument("--crop", type=float, default=0.75, help="merkez kırpma oranı (prototip kırpma payı 0.2 ile yaklaşık uyumlu)")
     ap.add_argument("--lr", type=float, default=1e-3, help="frekans dalı ve başlık; omurga bunun 0.2 katı")
     ap.add_argument("--no-pretrained", action="store_true")
+    ap.add_argument("--own-repeat", type=int, default=8, help="kendi çekimlerinizin eğitimde kaç kez tekrarlanacağı")
     ap.add_argument("--weak-aug", action="store_true", help="güçlü bozulma artırımını kapat")
     a = ap.parse_args()
 
@@ -172,7 +173,10 @@ def main():
     a.crop = 1.0 if a.crops else a.crop  # kırpıklar zaten hazır; yalnızca hafif ölçek/konum oynatma
     sets = {"train": lister(root, "train", a.subset), "valid": lister(root, "valid", sub_val),
             "test": lister(root, "test", sub_val)}
-    print({k: len(v) for k, v in sets.items()}, "görüntü")
+    own = [it for it in sets["train"] if it[2].endswith("_own")]
+    if own and a.own_repeat > 1:
+        sets["train"] += own * (a.own_repeat - 1)
+    print({k: len(v) for k, v in sets.items()}, "görüntü", f"(kendi çekimleriniz: {len(own)} x{a.own_repeat})" if own else "")
     mk = lambda split, train: DataLoader(Faces(sets[split], a.crop, train, not a.weak_aug), batch_size=a.batch, shuffle=train,
                                          num_workers=a.workers, pin_memory=device.type == "cuda",
                                          persistent_workers=a.workers > 0, drop_last=train)

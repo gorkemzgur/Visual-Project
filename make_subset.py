@@ -5,6 +5,8 @@
 
 Kaggle Notebook'ta (CelebA-Spoof veri setini girdi olarak ekleyip; hazır .ipynb ile de olur):
     !python make_subset.py --src celeba --root /kaggle/input --out /kaggle/working/crops --zip
+Kendi çekimleriniz (topla.py çıktısı: own/real ve own/physical):
+    python make_subset.py --src own --root own --out crops
 Bilgisayarınızda (140k veri seti):
     python make_subset.py --src ffhq --root data/real_vs_fake/real-vs-fake --out crops
 
@@ -84,10 +86,10 @@ def emit(candidates, n, out_dir, tag, workers):
 
 
 # ---------------------------------------------------------------- CelebA-Spoof: <split>/<kişi>/<live|spoof>/dosya
-def find_split_dirs(root, max_depth=4):
-    """train ve test klasörlerini bulur (içlerine girmeden; 600 bin dosyanın hepsi taranmaz)."""
+def find_split_dirs(root, max_depth=8):
+    """train ve test klasörlerini bulur (içlerine girmeden; 600 bin dosyanın hepsi taranmaz). Sembolik bağlantıları izler."""
     found = {}
-    for dp, dn, _ in os.walk(root):
+    for dp, dn, _ in os.walk(root, followlinks=True):
         for d in dn:
             if d.lower() in ("train", "test") and d.lower() not in found:
                 found[d.lower()] = os.path.join(dp, d)
@@ -95,6 +97,21 @@ def find_split_dirs(root, max_depth=4):
         if dp[len(root):].count(os.sep) >= max_depth:
             dn[:] = []
     return found
+
+
+def print_tree(root, max_depth=6, max_lines=40):
+    """Klasör bulunamadığında yapıyı göstermek için (yalnızca klasör adları)."""
+    n = 0
+    for dp, dn, fn in os.walk(root, followlinks=True):
+        depth = dp[len(root):].count(os.sep)
+        print("  " * depth + (os.path.basename(dp) or dp) + f"/  ({len(dn)} klasör, {len(fn)} dosya)")
+        n += 1
+        dn.sort()
+        dn[:] = dn[:5]  # her seviyede ilk 5 alt klasör
+        if depth >= max_depth or n >= max_lines:
+            dn[:] = []
+        if n >= max_lines:
+            break
 
 
 def list_kind(person_dir, kind, k, rng):
@@ -119,7 +136,9 @@ def collect(split_dir, persons, kind, per_person, rng, limit):
 def run_celeba(a, rng):
     dirs = find_split_dirs(a.root)
     if "train" not in dirs or "test" not in dirs:
-        raise SystemExit(f"train/test klasörleri bulunamadı (bulunanlar: {dirs}); --root yolunu kontrol edin.")
+        print(f"train/test klasörleri bulunamadı (bulunanlar: {dirs}). {a.root} altındaki yapı:")
+        print_tree(a.root)
+        raise SystemExit("Yukarıdaki yapıyı bana gönderin; --root yolunu ona göre ayarlarız.")
     print("train klasörü:", dirs["train"], "| test klasörü:", dirs["test"])
     train_p = sorted(p for p in os.listdir(dirs["train"]) if os.path.isdir(os.path.join(dirs["train"], p)))
     test_p = sorted(p for p in os.listdir(dirs["test"]) if os.path.isdir(os.path.join(dirs["test"], p)))
@@ -146,9 +165,22 @@ def run_ffhq(a, rng):
             emit(files[:int(n * 1.5)], n, os.path.join(a.out, split, cls), f"{split}/{cls}", a.workers)
 
 
+# ---------------------------------------------------------------- Kendi çekimleriniz: <root>/real/*.jpg ve <root>/physical/*.jpg
+def run_own(a, rng):
+    """Dosya adı sırasına göre ardışık bloklar: %70 eğitim, %15 doğrulama, %15 test (aynı oturumun kareleri aynı bölüme düşer)."""
+    for kind, cls in (("real", "real_own"), ("physical", "physical_own")):
+        d = os.path.join(a.root, kind)
+        files = sorted(os.path.join(d, f) for f in os.listdir(d) if f.lower().endswith(EXT))
+        n = len(files)
+        print(f"{kind}: {n} dosya")
+        for split, fs in (("train", files[:int(n * .7)]), ("valid", files[int(n * .7):int(n * .85)]), ("test", files[int(n * .85):])):
+            if fs:
+                emit(fs, len(fs), os.path.join(a.out, split, cls), f"{split}/{cls}", a.workers)
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--src", choices=["celeba", "ffhq"], required=True)
+    ap.add_argument("--src", choices=["celeba", "ffhq", "own"], required=True)
     ap.add_argument("--root", required=True)
     ap.add_argument("--out", default="crops")
     ap.add_argument("--n-train", type=int, default=3000, help="sınıf başına")
@@ -159,7 +191,7 @@ def main():
     ap.add_argument("--zip", action="store_true", help="çıktıyı zip'le (Kaggle'dan indirmek için)")
     a = ap.parse_args()
     rng = random.Random(0)
-    (run_celeba if a.src == "celeba" else run_ffhq)(a, rng)
+    {"celeba": run_celeba, "ffhq": run_ffhq, "own": run_own}[a.src](a, rng)
     if a.zip:
         shutil.make_archive(a.out.rstrip("/\\"), "zip", a.out)
         print("zip hazır:", a.out.rstrip("/\\") + ".zip")

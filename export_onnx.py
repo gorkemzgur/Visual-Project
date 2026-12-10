@@ -11,6 +11,7 @@ Eğitimden sonra eşik (doğrulama kümesinde APCER = BPCER noktası) ve kırpma
 (margin) modelin içine yazılır; prototip bunları dosyadan okur, böylece eğitimdeki
 ve çıkarımdaki ayarların birbirinden sapması önlenir.
 """
+import argparse
 
 
 def export(out="s3.onnx", weights=None, variant="s3", margin=0.2, threshold=0.5):
@@ -39,10 +40,11 @@ def export(out="s3.onnx", weights=None, variant="s3", margin=0.2, threshold=0.5)
     names = ["image", "spectrum"] if use_freq else ["image"]
     kw = dict(input_names=names, output_names=["logits"], opset_version=18)
     try:
-        torch.onnx.export(*(model, args, out), **{"dynamo": False}, **kw)
+        torch.onnx.export(model, args, out, dynamo=False, **kw)
     except TypeError:  # eski torch sürümlerinde dynamo parametresi yok
-        torch.onnx.export(*(model, args, out), **kw)
+        torch.onnx.export(model, args, out, **kw)
 
+    # Meta veri: prototip bunları okuyup arayüzde gösterir
     m = onnx.load(out)
     for k, v in {"weights": weights_tag, "variant": variant,
                  "margin": margin, "threshold": threshold}.items():
@@ -50,7 +52,7 @@ def export(out="s3.onnx", weights=None, variant="s3", margin=0.2, threshold=0.5)
         p.key, p.value = k, str(v)
     onnx.save(m, out)
 
-    # PyTorch ile ONNX Runtime çıktılarını karşılaştır
+    # Doğrulama: PyTorch ve ONNX Runtime çıktıları aynı mı?
     sess = ort.InferenceSession(out, providers=["CPUExecutionProvider"])
     feeds = {"image": img.numpy()}
     if use_freq:
@@ -60,23 +62,19 @@ def export(out="s3.onnx", weights=None, variant="s3", margin=0.2, threshold=0.5)
     got = sess.run(None, feeds)[0]
     diff = float(np.abs(ref - got).max())
     n_params = sum(p.numel() for p in model.parameters())
-    print(f"{out}: {variant.upper()}, {n_params / 1e6:.3f} M parametre, "
-          f"ağırlık={weights_tag}, torch-ORT en büyük fark={diff:.2e}")
+    print(f"{out}: {variant.upper()}, {n_params / 1e6:.3f} M parametre, ağırlık={weights_tag}, "
+          f"torch-ORT en büyük fark={diff:.2e}")
     assert diff < 1e-3, "ONNX çıktısı PyTorch ile uyuşmuyor"
     return out
 
 
 if __name__ == "__main__":
-    import argparse
-
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="s3.onnx")
-    ap.add_argument("--weights", default=None,
-                    help="eğitilmiş state_dict (.pth); verilmezse rastgele ağırlık")
-    ap.add_argument("--variant", default="s3", choices=["s3", "s0"],
+    ap.add_argument("--weights", help="eğitilmiş state_dict (.pth); verilmezse rastgele ağırlık")
+    ap.add_argument("--variant", choices=["s3", "s0"], default="s3",
                     help="s3: frekans dalı var (S2/S3 çıkarım mimarisi), s0: yalnızca omurga")
-    ap.add_argument("--margin", type=float, default=0.2,
-                    help="eğitimde kullanılan yüz kırpma payı")
+    ap.add_argument("--margin", type=float, default=0.2, help="eğitimde kullanılan yüz kırpma payı")
     ap.add_argument("--threshold", type=float, default=0.5,
                     help="doğrulama kümesinde APCER=BPCER noktasından alınan eşik")
     a = ap.parse_args()
